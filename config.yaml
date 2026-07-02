@@ -1,0 +1,108 @@
+paths:
+  dataset_root: "data/ferplus"          # pasta raiz com as imagens e CSVs do FERPlus
+  checkpoint_dir: "checkpoints"         # onde salvar os pesos do melhor modelo
+  logs_dir: "logs"                      # pasta para gráficos, logs do WandB e Optuna
+
+model:
+  # Backbone usado na inferência (webcam) e como padrão de treino
+  backbone: "efficientnet_b0"
+
+  # Os 3 backbones comparados no treino multi-modelo (conceito AnyNet:
+  # pesquisamos o espaço de arquiteturas, não só hiperparâmetros de treino)
+  backbone_options:
+    - "efficientnet_b0"       # 1 280 canais, compacto e eficiente
+    - "resnet50"              # 2 048 canais, arquitetura residual clássica
+    - "mobilenet_v3_large"    # 960 canais, otimizado para velocidade
+    - "ghostnet"              # 1 280 canais, ultra-leve (requer: pip install timm)
+
+  num_classes: 7              # número de emoções que o modelo aprende
+  hidden_dim: 512             # unidades na camada oculta da cabeça (parâmetro arquitetural)
+  dropout1: 0.4               # chance de "desligar" neurônios após o pooling
+  dropout2: 0.3               # chance de "desligar" neurônios após a primeira camada linear
+
+training:
+  epochs: 50                  # máximo de épocas; o early stopping pode parar antes
+  batch_size: 64              # quantas imagens processamos de uma vez
+  lr: 1e-3                   # velocidade de aprendizado inicial (cabeça classificadora)
+  weight_decay: 1e-4         # penalidade para pesos grandes (regularização L2)
+  k_folds: 5                  # quantas divisões na validação cruzada
+  early_stopping_patience: 7  # para o treino se o F1 não melhorar por 7 épocas
+  label_smoothing: 0.1        # suaviza os rótulos para o modelo não ficar muito confiante
+  mixed_precision: true       # usa metade da precisão numérica para treinar mais rápido na GPU
+  num_workers: 4              # processos paralelos para carregar os dados
+  pin_memory: true            # mantém os dados na memória RAM para acelerar a GPU
+  seed: 42                    # semente aleatória — garante que os resultados se repetem
+
+  # Descongelamento progressivo: libera a rede base aos poucos
+  progressive_unfreezing:
+    phase1_epochs: 5          # fase 1: só treina a cabeça; backbone congelado
+    phase2_epochs: 10         # fase 2: descongela o último grupo de blocos
+    phase2_lr: 1e-4          # taxa de aprendizado menor para os blocos recém-liberados
+    phase3_lr: 1e-5          # fase 3: descongela tudo com taxa bem pequena
+
+  # Aumento de dados
+  augmentation:
+    random_horizontal_flip: 0.5
+    random_rotation_degrees: 15
+    color_jitter:
+      brightness: 0.3
+      contrast: 0.3
+      saturation: 0.2
+      hue: 0.05
+    random_erasing_prob: 0.2
+    mixup_alpha: 0.2          # mistura duas imagens; 0.0 desativa o MixUp
+
+optuna:
+  n_trials: 30                          # quantas combinações de hiperparâmetros testar
+  metric: "val_f1_macro"                # métrica a maximizar durante a busca
+  direction: "maximize"
+  storage: "sqlite:///logs/optuna.db"
+  study_name: "emotion_detection_hp"
+  timeout: 3600                         # tempo máximo de busca em segundos (1 hora)
+  search_space:
+    lr_min: 1.0e-5
+    lr_max: 1.0e-2
+    dropout1_min: 0.2
+    dropout1_max: 0.6
+    dropout2_min: 0.1
+    dropout2_max: 0.5
+    weight_decay_min: 1.0e-6
+    weight_decay_max: 1.0e-2
+    batch_size_choices: [32, 64, 128]
+    # Parâmetros arquiteturais (conceito AnyNet): Optuna pesquisa não só
+    # hiperparâmetros de treino mas também a capacidade da cabeça
+    hidden_dim_choices: [256, 512, 1024]
+
+wandb:
+  project: "emotion-detection"
+  entity: null
+  log_interval: 10
+  log_confusion_matrix: true
+  log_roc_curves: true
+
+inference:
+  conf_threshold: 0.5
+  iou_threshold: 0.45
+  target_fps: 30
+  device: "cuda"
+  half_precision: true
+  face_padding: 0.1
+  min_face_size: 40
+
+emotion_labels:
+  - "neutral"
+  - "happy"
+  - "surprise"
+  - "sad"
+  - "angry"
+  - "disgust"
+  - "fear"
+
+ferplus:
+  image_size: 224
+  original_size: 48
+  csv_train: "FER2013Train/label.csv"
+  csv_val: "FER2013Valid/label.csv"
+  csv_test: "FER2013Test/label.csv"
+  voting_scheme: "majority"
+  min_votes: 1
